@@ -361,3 +361,7 @@ MigrationBackup/
 
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
+
+# Локальные настройки с секретами (MinIO / S3)
+settings.json
+**/settings.json
