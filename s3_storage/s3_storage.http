@@ -1,0 +1,6 @@
+@s3_storage_HostAddress = http://localhost:5244
+
+GET {{s3_storage_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###
