@@ -1,8 +1,0 @@
-{
-  "ServiceURL": "http://192.168.1.212:9000",
-  "AccessKey": "ВАШ_ACCESS_KEY",
-  "SecretKey": "ВАШ_SECRET_KEY",
-  "ForcePathStyle": true,
-  "UseHttp": true,
-  "DefaultBucket": "bucket-v1"
-}

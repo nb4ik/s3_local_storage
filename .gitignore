@@ -365,3 +365,6 @@ FodyWeavers.xsd
 # Локальные настройки с секретами (MinIO / S3)
 settings.json
 **/settings.json
+/s3_storage/DB/database.db
+/s3_storage/settings.json
+/s3_storage/settings.json

@@ -47,5 +47,10 @@ namespace s3_storage
 
             Console.WriteLine($"Файл '{objectKey}' успешно загружен в бакет '{bucketName}'");
         }
+
+        public async Task CreateUser(string name, string password)
+        {
+            DataBase.AddUser(name, password);
+        }
     }
 }

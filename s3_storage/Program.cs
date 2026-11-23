@@ -4,10 +4,10 @@ namespace s3_storage
 {
     public class Program
     {
-        protected readonly string _access_key;
-        protected readonly string _private_key;
         public static async Task Main(string[] args)
         {
+            if (!File.Exists("DB/database.db"))
+                DataBase.CreateDB();
             //S3_Client client = new S3_Client();
             //await client.
 
