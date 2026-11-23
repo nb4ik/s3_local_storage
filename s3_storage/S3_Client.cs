@@ -1,6 +1,4 @@
-﻿using System;
-using System.Threading.Tasks;
-using Amazon.S3;
+﻿using Amazon.S3;
 using Amazon.S3.Model;
 using Amazon.S3.Transfer;
 using Amazon.S3.Util;
@@ -11,7 +9,11 @@ namespace s3_storage
     {
         private readonly MinioSettings _settings;
         private readonly AmazonS3Client _s3Client;
-        public S3_Client(){
+        private readonly ILogger<S3_Client> _logger;
+
+        public S3_Client(ILogger<S3_Client> logger)
+        {
+            _logger = logger;
             _settings = MinioSettings.Load();
 
             _s3Client = new AmazonS3Client(
@@ -24,33 +26,41 @@ namespace s3_storage
                     UseHttp = _settings.UseHttp
                 });
         }
-        
 
-        //метод для создания бакета (вызывать при старте приложения)
-        public async Task EnsureBucketExistsAsync(string bucketName)
+        //вызывается один раз при старте приложения
+        public async Task EnsureBucketExistsAsync()
         {
+            string bucketName = _settings.DefaultBucket;
+
             if (!await AmazonS3Util.DoesS3BucketExistV2Async(_s3Client, bucketName))
             {
-                await _s3Client.PutBucketAsync(new PutBucketRequest
-                {
-                    BucketName = bucketName
-                });
-                Console.WriteLine($"Бакет '{bucketName}' создан.");
+                await _s3Client.PutBucketAsync(new PutBucketRequest { BucketName = bucketName });
+                _logger.LogInformation("Бакет '{Bucket}' создан.", bucketName);
             }
         }
 
-        public async Task UploadFileAsync(string bucketName, string localFilePath, string objectKey)
+        // Загрузка из потока. Маленькие файлы уходят одним запросом,
+        // большие TransferUtility сам разбивает на части.
+        public async Task UploadAsync(string objectKey, Stream data, string? contentType, CancellationToken ct = default)
         {
-            //маленькие файлы загрузит одним запросом, а большие разобьёт на части и загрузит многопоточно
             using var transferUtility = new TransferUtility(_s3Client);
-            await transferUtility.UploadAsync(localFilePath, bucketName, objectKey);
 
-            Console.WriteLine($"Файл '{objectKey}' успешно загружен в бакет '{bucketName}'");
+            var request = new TransferUtilityUploadRequest
+            {
+                BucketName = _settings.DefaultBucket,
+                Key = objectKey,
+                InputStream = data,
+                ContentType = string.IsNullOrWhiteSpace(contentType) ? "application/octet-stream" : contentType,
+                AutoCloseStream = false
+            };
+
+            await transferUtility.UploadAsync(request, ct);
+            _logger.LogInformation("Объект '{Key}' загружен в бакет '{Bucket}'.", objectKey, _settings.DefaultBucket);
         }
 
-        public async Task CreateUser(string name, string password)
+        public async Task DeleteAsync(string objectKey, CancellationToken ct = default)
         {
-            DataBase.AddUser(name, password);
+            await _s3Client.DeleteObjectAsync(_settings.DefaultBucket, objectKey, ct);
         }
     }
 }

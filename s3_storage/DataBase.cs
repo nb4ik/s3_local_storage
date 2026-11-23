@@ -1,4 +1,5 @@
 ﻿using Microsoft.Data.Sqlite;
+using s3_storage.DB;
 using System.Security.Cryptography;
 
 namespace s3_storage
@@ -23,12 +24,16 @@ namespace s3_storage
                         );
 
                     CREATE TABLE IF NOT EXISTS Files (
-                        Id INTEGER PRIMARY KEY AUTOINCREMENT, 
-                        FileName TEXT NOT NULL, 
-                        FileExtension TEXT NOT NULL, 
-                        FileSize INTEGER NOT NULL, 
-                        FolderId INTEGER NOT NULL, 
-                        FOREIGN KEY (FolderId) REFERENCES Folders(Id)
+                        Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        FileName TEXT NOT NULL,
+                        FileExtension TEXT NOT NULL,
+                        FileSize INTEGER NOT NULL,
+                        FolderId INTEGER NOT NULL,
+                        StorageKey TEXT NOT NULL UNIQUE,
+                        ContentType TEXT NULL,
+                        CreatedAt TEXT NOT NULL,
+                        FOREIGN KEY (FolderId) REFERENCES Folders(Id),
+                        UNIQUE (FolderId, FileName, FileExtension)
                         );
 
                     CREATE TABLE IF NOT EXISTS Users (
@@ -107,6 +112,84 @@ namespace s3_storage
                 transaction.Rollback();
                 throw;
             }
+        }
+
+        public static bool FolderBelongsToUser(long folderId, long userId)
+        {
+            using var connection = new SqliteConnection(_connectionString);
+            connection.Open();
+
+            using var cmd = new SqliteCommand(
+                "SELECT 1 FROM Folders WHERE Id = @id AND UserId = @userId LIMIT 1;", connection);
+            cmd.Parameters.AddWithValue("@id", folderId);
+            cmd.Parameters.AddWithValue("@userId", userId);
+            return cmd.ExecuteScalar() != null;
+        }
+
+        public static bool FileExistsInFolder(long folderId, string fileName, string fileExtension)
+        {
+            using var connection = new SqliteConnection(_connectionString);
+            connection.Open();
+
+            using var cmd = new SqliteCommand(
+                "SELECT 1 FROM Files WHERE FolderId = @folderId AND FileName = @name AND FileExtension = @ext LIMIT 1;",
+                connection);
+            cmd.Parameters.AddWithValue("@folderId", folderId);
+            cmd.Parameters.AddWithValue("@name", fileName);
+            cmd.Parameters.AddWithValue("@ext", fileExtension);
+            return cmd.ExecuteScalar() != null;
+        }
+
+        //возвращает Id новой записи или null, если файл с таким именем в папке уже есть
+        public static long? AddFile(FileItem file)
+        {
+            using var connection = new SqliteConnection(_connectionString);
+            connection.Open();
+
+            const string sql = @"
+                INSERT INTO Files (FileName, FileExtension, FileSize, FolderId, StorageKey, ContentType, CreatedAt)
+                VALUES (@name, @ext, @size, @folderId, @key, @contentType, @createdAt);
+                SELECT last_insert_rowid();";
+
+            using var cmd = new SqliteCommand(sql, connection);
+            cmd.Parameters.AddWithValue("@name", file.FileName);
+            cmd.Parameters.AddWithValue("@ext", file.FileExtension);
+            cmd.Parameters.AddWithValue("@size", file.FileSize);
+            cmd.Parameters.AddWithValue("@folderId", file.FolderId);
+            cmd.Parameters.AddWithValue("@key", file.StorageKey);
+            cmd.Parameters.AddWithValue("@contentType", (object?)file.ContentType ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@createdAt", file.CreatedAt.ToString("o"));
+
+            try
+            {
+                return (long)cmd.ExecuteScalar()!;
+            }
+            catch (SqliteException ex) when (ex.SqliteErrorCode == 19) //проверка существования файла
+            {
+                return null;
+            }
+        }
+
+        public static Users? GetUserByName(string name)
+        {
+            using var connection = new SqliteConnection(_connectionString);
+            connection.Open();
+
+            using var cmd = new SqliteCommand(
+                "SELECT Id, Name, Password, FolderId FROM Users WHERE Name = @name LIMIT 1;", connection);
+            cmd.Parameters.AddWithValue("@name", name);
+
+            using var reader = cmd.ExecuteReader();
+            if (!reader.Read())
+                return null;
+
+            return new Users
+            {
+                Id = reader.GetInt64(0),
+                Name = reader.GetString(1),
+                Password = reader.GetString(2),
+                FolderId = reader.IsDBNull(3) ? null : reader.GetInt64(3)
+            };
         }
 
         public static void CreateFolder(string userId, string parentFolderId, string newFolderName)
