@@ -41,6 +41,11 @@ namespace s3_storage
                 });
             builder.Services.AddAuthorization();
 
+            builder.WebHost.ConfigureKestrel(options =>
+            {
+                options.Limits.MaxRequestBodySize = 10L * 1024 * 1024 * 1024;
+            });
+
             var app = builder.Build();
 
             // Создаём бакет при старте
@@ -53,6 +58,9 @@ namespace s3_storage
             }
 
             // UseHttpsRedirection убран: в домашней сети работаем по HTTP
+
+            app.UseDefaultFiles();
+            app.UseStaticFiles();
 
             app.UseAuthentication();
             app.UseAuthorization();

@@ -1,10 +1,12 @@
 ﻿using Microsoft.Data.Sqlite;
 using s3_storage.DB;
+using System.Collections;
+using System.Globalization;
 using System.Security.Cryptography;
 
 namespace s3_storage
 {
-    public class DataBase
+    public partial class DataBase
     {
         private const string _connectionString = "Data Source=DB/database.db";
         public static void CreateDB()
@@ -222,6 +224,43 @@ namespace s3_storage
             cmd.ExecuteNonQuery();
         }
 
+        public static (List<long> FolderIds, List<string> StorageKeys) GetFolderTree(long folderId, long userId)
+        {
+            var folderIds = new List<long>();
+            var storageKeys = new List<string>();
+
+            const string sql = @"
+        WITH RECURSIVE Tree(Id) AS (
+            SELECT Id FROM Folders WHERE Id = @folderId AND UserId = @userId
+            UNION
+            SELECT f.Id FROM Folders f
+            INNER JOIN Tree t ON f.ParentId = t.Id
+            WHERE f.UserId = @userId
+        )
+        SELECT Id AS FolderId, NULL AS StorageKey FROM Tree
+        UNION ALL
+        SELECT NULL, Files.StorageKey FROM Files
+        WHERE Files.FolderId IN (SELECT Id FROM Tree);";
+
+            using var connection = new SqliteConnection(_connectionString);
+            connection.Open();
+
+            using var cmd = new SqliteCommand(sql, connection);
+            cmd.Parameters.AddWithValue("@folderId", folderId);
+            cmd.Parameters.AddWithValue("@userId", userId);
+
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                if (!reader.IsDBNull(0))
+                    folderIds.Add(reader.GetInt64(0));      // строка-папка
+                else
+                    storageKeys.Add(reader.GetString(1));   // строка-файл
+            }
+
+            return (folderIds, storageKeys);
+        }
+
         public static string HashPassword(string password)
         {
             byte[] salt;
@@ -266,6 +305,111 @@ namespace s3_storage
                 buffer4 = bytes.GetBytes(0x20);
             }
             return CryptographicOperations.FixedTimeEquals(buffer3, buffer4);
+        }
+
+        public static string? DeleteFile(long fileId, long userId)
+        {
+            using var connection = new SqliteConnection(_connectionString);
+            connection.Open();
+
+            using var transaction = connection.BeginTransaction();
+            try
+            {
+                const string selectSql = @"
+                    SELECT f.StorageKey 
+                    FROM Files f
+                    INNER JOIN Folders fld ON f.FolderId = fld.Id
+                    WHERE f.Id = @fileId AND fld.UserId = @userId
+                    LIMIT 1;";
+
+                string? storageKey;
+                using (var selectCmd = new SqliteCommand(selectSql, connection, transaction))
+                {
+                    selectCmd.Parameters.AddWithValue("@fileId", fileId);
+                    selectCmd.Parameters.AddWithValue("@userId", userId);
+                    storageKey = selectCmd.ExecuteScalar() as string;
+                }
+
+                if (storageKey is null)
+                {
+                    transaction.Rollback();
+                    return null;
+                }
+
+                const string deleteSql = "DELETE FROM Files WHERE Id = @fileId;";
+                using (var deleteCmd = new SqliteCommand(deleteSql, connection, transaction))
+                {
+                    deleteCmd.Parameters.AddWithValue("@fileId", fileId);
+                    deleteCmd.ExecuteNonQuery();
+                }
+
+                transaction.Commit();
+                return storageKey;
+            }
+            catch
+            {
+                transaction.Rollback();
+                throw;
+            }
+        }
+
+        public static List<string> DeleteFiles(List<long> fileIds, long userId)
+        {
+            var storageKeys = new List<string>();
+            if (fileIds.Count == 0)
+                return storageKeys;
+
+            using var connection = new SqliteConnection(_connectionString);
+            connection.Open();
+
+            using var transaction = connection.BeginTransaction();
+            try
+            {
+                // Формируем параметры @id0, @id1... для безопасного IN (...)
+                var paramNames = fileIds.Select((_, i) => $"@id{i}").ToList();
+                string inClause = string.Join(", ", paramNames);
+
+                string selectSql = $@"
+                    SELECT f.Id, f.StorageKey
+                    FROM Files f
+                    INNER JOIN Folders fld ON f.FolderId = fld.Id
+                    WHERE fld.UserId = @userId AND f.Id IN ({inClause});";
+
+                var validIds = new List<long>();
+                using (var selectCmd = new SqliteCommand(selectSql, connection, transaction))
+                {
+                    selectCmd.Parameters.AddWithValue("@userId", userId);
+                    for (int i = 0; i < fileIds.Count; i++)
+                        selectCmd.Parameters.AddWithValue(paramNames[i], fileIds[i]);
+
+                    using var reader = selectCmd.ExecuteReader();
+                    while (reader.Read())
+                    {
+                        validIds.Add(reader.GetInt64(0));
+                        storageKeys.Add(reader.GetString(1));
+                    }
+                }
+
+                if (validIds.Count > 0)
+                {
+                    var delParamNames = validIds.Select((_, i) => $"@delId{i}").ToList();
+                    string deleteSql = $"DELETE FROM Files WHERE Id IN ({string.Join(", ", delParamNames)});";
+
+                    using var deleteCmd = new SqliteCommand(deleteSql, connection, transaction);
+                    for (int i = 0; i < validIds.Count; i++)
+                        deleteCmd.Parameters.AddWithValue(delParamNames[i], validIds[i]);
+
+                    deleteCmd.ExecuteNonQuery();
+                }
+
+                transaction.Commit();
+                return storageKeys;
+            }
+            catch
+            {
+                transaction.Rollback();
+                throw;
+            }
         }
     }
 }

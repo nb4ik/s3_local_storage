@@ -58,9 +58,34 @@ namespace s3_storage
             _logger.LogInformation("Объект '{Key}' загружен в бакет '{Bucket}'.", objectKey, _settings.DefaultBucket);
         }
 
+        public async Task<GetObjectResponse> GetAsync(string objectKey, CancellationToken ct = default)
+    => await _s3Client.GetObjectAsync(_settings.DefaultBucket, objectKey, ct);
+
         public async Task DeleteAsync(string objectKey, CancellationToken ct = default)
         {
             await _s3Client.DeleteObjectAsync(_settings.DefaultBucket, objectKey, ct);
+        }
+
+        public async Task DeleteManyAsync(IEnumerable<string> objectKeys)
+        {
+            foreach (var chunk in objectKeys.Chunk(1000))
+            {
+                try
+                {
+                    await _s3Client.DeleteObjectsAsync(new DeleteObjectsRequest
+                    {
+                        BucketName = _settings.DefaultBucket,
+                        Objects = chunk.Select(k => new KeyVersion { Key = k }).ToList(),
+                        Quiet = true
+                    });
+                }
+                catch (DeleteObjectsException ex)
+                {
+                    foreach (var error in ex.Response.DeleteErrors)
+                        _logger.LogWarning("Не удалось удалить '{Key}': {Code} {Message}",
+                            error.Key, error.Code, error.Message);
+                }
+            }
         }
     }
 }

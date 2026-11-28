@@ -5,6 +5,8 @@ using s3_storage.DB;
 
 namespace s3_storage.Controllers;
 
+public record DeleteFilesRequest(List<long> FileIds);
+
 [ApiController]
 [Route("api/files")]
 [Authorize]
@@ -91,5 +93,62 @@ public class FilesController : ControllerBase
         }
 
         return Ok(new { id, name = originalName, size = item.FileSize, folderId });
+    }
+
+    // DELETE /api/files/5
+    [HttpDelete("{id:long}")]
+    public async Task<IActionResult> Delete(long id)
+    {
+        if (!long.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out long userId))
+            return Unauthorized();
+
+        string? storageKey = DataBase.DeleteFile(id, userId);
+
+        if (storageKey is null)
+            return NotFound("Файл не найден.");
+
+        try
+        {
+            await _s3.DeleteAsync(storageKey, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex,
+                "Файл {FileId} удалён из БД, но удалить объект {Key} из MinIO не удалось",
+                id, storageKey);
+        }
+
+        return Ok(new { deleted = 1 });
+    }
+
+    // POST /api/files/delete  или  DELETE /api/files/delete  { fileIds: [1, 2] }
+    [HttpPost("delete")]
+    [HttpDelete("delete")]
+    public async Task<IActionResult> DeleteMany([FromBody] DeleteFilesRequest request)
+    {
+        if (!long.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out long userId))
+            return Unauthorized();
+
+        var ids = request.FileIds.Distinct().ToList();
+        if (ids.Count == 0 || ids.Count > 1000)
+            return BadRequest("Выберите от 1 до 1000 файлов.");
+
+        List<string> storageKeys = DataBase.DeleteFiles(ids, userId);
+
+        if (storageKeys.Count > 0)
+        {
+            try
+            {
+                await _s3.DeleteManyAsync(storageKeys);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex,
+                    "Файлы удалены из БД, но удалить объекты из MinIO не удалось ({Count} шт.)",
+                    storageKeys.Count);
+            }
+        }
+
+        return Ok(new { deleted = storageKeys.Count });
     }
 }

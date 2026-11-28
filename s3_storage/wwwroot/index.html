@@ -1,0 +1,522 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CloudDrive</title>
+<style>
+  :root { --bg:#f6f7f9; --surface:#fff; --text:#1c1e21; --muted:#6b7280; --border:#e3e5e8;
+          --hover:#f0f3f8; --accent:#2563eb; --accent-text:#fff; --danger:#b42318; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#14161a; --surface:#1d2025; --text:#e8eaed; --muted:#9aa1ab; --border:#2c3037;
+            --hover:#262a31; --accent:#6ea0ff; --accent-text:#0b1220; --danger:#ff8a80; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text);
+         font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  [hidden] { display:none !important; }
+  button { font:inherit; color:inherit; cursor:pointer; }
+  button:focus-visible, input:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  input[type=text], input[type=password] { display:block; width:100%; margin-top:.25rem; padding:.55rem .7rem;
+    border:1px solid var(--border); border-radius:8px; background:var(--bg); color:var(--text); font:inherit; }
+  label { display:block; margin-bottom:.75rem; font-size:.9rem; color:var(--muted); }
+  .error { min-height:1.3em; margin:.5rem 0 0; color:var(--danger); font-size:.9rem; }
+  .btn { padding:.45rem .85rem; border:1px solid var(--border); border-radius:8px; background:var(--surface); }
+  .btn.accent { background:var(--accent); color:var(--accent-text); border-color:var(--accent); font-weight:600; }
+  .btn:disabled { opacity:.5; cursor:default; }
+  .linklike { background:none; border:0; padding:0; color:var(--accent); }
+  .linklike:hover { text-decoration:underline; }
+
+  #auth { min-height:100vh; display:grid; place-items:center; padding:1rem; }
+  .card { width:100%; max-width:360px; background:var(--surface); border:1px solid var(--border);
+          border-radius:12px; padding:1.5rem; }
+  .card h1 { margin:0 0 1rem; font-size:1.3rem; }
+  .tabs { display:flex; gap:.5rem; margin-bottom:1rem; }
+  .tabs .btn { flex:1; }
+  .tabs [aria-selected=true] { background:var(--hover); font-weight:600; }
+  .card form .btn.accent { width:100%; padding:.6rem; }
+
+  header { display:flex; align-items:center; justify-content:space-between; padding:.75rem 1.25rem;
+           background:var(--surface); border-bottom:1px solid var(--border); }
+  header .user { display:flex; gap:.75rem; color:var(--muted); }
+  main { max-width:900px; margin:0 auto; padding:1.25rem; }
+  .crumbs { display:flex; flex-wrap:wrap; align-items:center; gap:.35rem; margin-bottom:.75rem; }
+  .crumbs .sep { color:var(--muted); }
+  .crumbs .current { font-weight:600; }
+  .toolbar { display:flex; flex-wrap:wrap; gap:.5rem; margin-bottom:1rem; }
+  .toolbar .spacer { flex:1; }
+
+  .list { list-style:none; margin:0; padding:0; background:var(--surface);
+          border:1px solid var(--border); border-radius:12px; overflow:hidden; }
+  .row { display:grid; grid-template-columns:1.5rem 1.75rem 1fr 6rem 11rem 2rem; align-items:center;
+         gap:.5rem; padding:.6rem 1rem; }
+  .row + .row { border-top:1px solid var(--border); }
+  .row.head { color:var(--muted); font-size:.8rem; }
+  .row.folder:hover, .row.file:hover, .row.selected { background:var(--hover); }
+  .row.file { cursor:pointer; }
+  .name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  button.name { background:none; border:0; padding:0; text-align:left; font-weight:500; }
+  .meta { color:var(--muted); font-size:.85rem; text-align:right; }
+  .status { padding:1.5rem 1rem; text-align:center; color:var(--muted); }
+  .status.err { color:var(--danger); }
+  .summary { margin-top:.75rem; color:var(--muted); font-size:.85rem; }
+  .picker .row { grid-template-columns:1fr; }
+  .del { background:none; border:0; padding:.15rem; border-radius:6px; opacity:.55; }
+  .del:hover { opacity:1; background:var(--hover); }
+
+  dialog { width:min(440px,92vw); padding:1.25rem; background:var(--surface); color:var(--text);
+           border:1px solid var(--border); border-radius:12px; }
+  dialog::backdrop { background:rgba(0,0,0,.45); }
+  dialog h2 { margin:0 0 .75rem; font-size:1.1rem; }
+  .actions { display:flex; justify-content:flex-end; gap:.5rem; margin-top:1rem; }
+  .toast { position:fixed; left:50%; bottom:1.25rem; transform:translateX(-50%); max-width:90vw;
+           padding:.6rem 1rem; border-radius:8px; background:var(--text); color:var(--bg); z-index:10; }
+  .toast.err { background:var(--danger); color:#fff; }
+
+  @media (max-width:640px) {
+    .row { grid-template-columns:1.5rem 1.75rem 1fr 5rem 2rem; }
+    .date { display:none; }
+  }
+</style>
+</head>
+<body>
+
+<section id="auth" hidden>
+  <div class="card">
+    <h1>CloudDrive</h1>
+    <div class="tabs" role="tablist">
+      <button type="button" class="btn" role="tab" id="tab-login" aria-selected="true">Вход</button>
+      <button type="button" class="btn" role="tab" id="tab-register" aria-selected="false">Регистрация</button>
+    </div>
+    <form id="auth-form">
+      <label>Имя <input id="auth-name" type="text" autocomplete="username" required minlength="3" maxlength="50"></label>
+      <label>Пароль <input id="auth-password" type="password" autocomplete="current-password" required minlength="8"></label>
+      <button class="btn accent" id="auth-submit" type="submit">Войти</button>
+      <p class="error" id="auth-error" role="alert"></p>
+    </form>
+  </div>
+</section>
+
+<section id="app" hidden>
+  <header>
+    <strong>☁ CloudDrive</strong>
+    <span class="user"><span id="user-name"></span><button type="button" class="linklike" id="logout">Выйти</button></span>
+  </header>
+  <main>
+    <nav class="crumbs" id="crumbs" aria-label="Путь"></nav>
+
+    <div class="toolbar">
+      <button type="button" class="btn accent" id="btn-upload">⬆ Загрузить</button>
+      <button type="button" class="btn" id="btn-newfolder">📁 Новая папка</button>
+      <span class="spacer"></span>
+      <button type="button" class="btn" id="btn-download" disabled>⬇ Скачать</button>
+      <button type="button" class="btn" id="btn-move" disabled>➜ Переместить…</button>
+      <button type="button" class="btn" id="btn-delete" disabled>🗑 Удалить</button>
+    </div>
+    <input type="file" id="file-input" multiple hidden>
+
+    <ul class="list" id="list-wrap">
+      <li class="row head">
+        <input type="checkbox" id="select-all" aria-label="Выбрать все файлы">
+        <span></span><span>Название</span><span class="meta">Размер</span><span class="meta date">Изменён</span><span></span>
+      </li>
+    </ul>
+    <p class="summary" id="summary"></p>
+  </main>
+</section>
+
+<dialog id="dlg-move">
+  <h2 id="move-title">Переместить в…</h2>
+  <nav class="crumbs" id="move-crumbs"></nav>
+  <ul class="list picker" id="move-list"></ul>
+  <p class="error" id="move-error" role="alert"></p>
+  <div class="actions">
+    <button type="button" class="btn" id="move-cancel">Отмена</button>
+    <button type="button" class="btn accent" id="move-confirm">Переместить сюда</button>
+  </div>
+</dialog>
+
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script>
+  const ROOT_NAME = 'Хранилище';
+  const MAX_FILE_SIZE = 2 * 1024 ** 3;          // как лимит на сервере
+  const JSON_HEADERS = { 'Content-Type': 'application/json' };
+
+  let path = [];            // путь до открытой папки: [{id, name}, ...]
+  let currentFiles = [];    // файлы открытой папки
+  let selected = new Set(); // Id выбранных файлов
+  let requestId = 0, moveRequestId = 0, authMode = 'login', toastTimer;
+  let movePath = [];        // путь внутри окна «Переместить»
+
+  const $ = (id) => document.getElementById(id);
+  const currentFolderId = () => path.at(-1)?.id;
+
+  // Имена вставляем только через textContent: имя файла задаёт пользователь (защита от XSS)
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+  function formatSize(bytes) {
+    if (bytes < 1024) return bytes + ' Б';
+    const units = ['КБ', 'МБ', 'ГБ', 'ТБ'];
+    let v = bytes / 1024, i = 0;
+    while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+    return v.toFixed(v < 10 ? 1 : 0) + ' ' + units[i];
+  }
+  const formatDate = (iso) => new Date(iso).toLocaleString('ru-RU', { dateStyle: 'medium', timeStyle: 'short' });
+
+  async function errorText(res) {
+    if (res.status === 413) return 'Файл слишком большой.';
+    const text = await res.text();
+    try {
+      const data = JSON.parse(text);
+      return typeof data === 'string' ? data : (data.detail || data.title || text);
+    } catch { return text || 'Ошибка ' + res.status; }
+  }
+  function showToast(message, isError) {
+    const t = $('toast');
+    t.textContent = message;
+    t.className = 'toast' + (isError ? ' err' : '');
+    t.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { t.hidden = true; }, isError ? 8000 : 4000);
+  }
+
+  // ---------- вход ----------
+  function showAuth() {
+    document.querySelectorAll('dialog[open]').forEach((d) => d.close());
+    $('app').hidden = true;
+    $('auth').hidden = false;
+    $('auth-name').focus();
+  }
+  function enterApp(userName) {
+    $('user-name').textContent = userName;
+    $('auth').hidden = true;
+    $('app').hidden = false;
+    navigate(null);
+  }
+  function setAuthMode(mode) {
+    authMode = mode;
+    $('tab-login').setAttribute('aria-selected', mode === 'login');
+    $('tab-register').setAttribute('aria-selected', mode === 'register');
+    $('auth-submit').textContent = mode === 'login' ? 'Войти' : 'Зарегистрироваться';
+    $('auth-error').textContent = '';
+  }
+  $('tab-login').onclick = () => setAuthMode('login');
+  $('tab-register').onclick = () => setAuthMode('register');
+
+  $('auth-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    $('auth-submit').disabled = true;
+    $('auth-error').textContent = '';
+    const body = JSON.stringify({ name: $('auth-name').value.trim(), password: $('auth-password').value });
+    try {
+      if (authMode === 'register') {
+        const reg = await fetch('/api/auth/register', { method: 'POST', headers: JSON_HEADERS, body });
+        if (!reg.ok) throw new Error(await errorText(reg));
+      }
+      const res = await fetch('/api/auth/login', { method: 'POST', headers: JSON_HEADERS, body });
+      if (!res.ok) throw new Error(await errorText(res));
+      $('auth-password').value = '';
+      enterApp((await res.json()).name);
+    } catch (err) {
+      $('auth-error').textContent = err.message;
+    } finally {
+      $('auth-submit').disabled = false;
+    }
+  });
+  $('logout').onclick = async () => { await fetch('/api/auth/logout', { method: 'POST' }); path = []; showAuth(); };
+
+  // ---------- просмотр ----------
+  async function fetchFolder(id) {
+    const res = await fetch(id == null ? '/api/nodes' : '/api/nodes?parentId=' + encodeURIComponent(id));
+    if (res.status === 401) { showAuth(); return null; }
+    if (!res.ok) throw new Error(await errorText(res));
+    return res.json();
+  }
+
+  // Путь меняется только после успешного ответа: при ошибке остаёмся в прежней папке
+  async function navigate(id, nextPath) {
+    const mine = ++requestId;
+    showStatus('Загрузка…');
+    try {
+      const data = await fetchFolder(id);
+      if (mine !== requestId || !data) return;
+      path = nextPath ?? [{ id: data.folderId, name: ROOT_NAME }];
+      currentFiles = data.files;
+      render(data);
+    } catch (err) {
+      if (mine === requestId) showStatus(err.message, true);
+    }
+  }
+  const refresh = () => navigate(currentFolderId(), path);
+
+  function clearRows() {
+    const wrap = $('list-wrap');
+    while (wrap.children.length > 1) wrap.removeChild(wrap.lastChild);
+  }
+  function showStatus(message, isError) {
+    clearRows();
+    currentFiles = [];
+    selected.clear();
+    updateSelectionUI();
+    $('list-wrap').appendChild(el('li', 'status' + (isError ? ' err' : ''), message));
+    $('summary').textContent = '';
+  }
+
+  // Хлебные крошки: используются и на главной странице, и в окне «Переместить»
+  function renderCrumbs(nav, trail, onSelect) {
+    nav.replaceChildren();
+    trail.forEach((crumb, i) => {
+      if (i > 0) nav.appendChild(el('span', 'sep', '›'));
+      if (i === trail.length - 1) { nav.appendChild(el('span', 'current', crumb.name)); return; }
+      const btn = el('button', 'linklike', crumb.name);
+      btn.type = 'button';
+      btn.onclick = () => onSelect(i);
+      nav.appendChild(btn);
+    });
+  }
+
+  function render(data) {
+    renderCrumbs($('crumbs'), path, (i) => navigate(path[i].id, path.slice(0, i + 1)));
+    clearRows();
+    selected.clear();
+    const wrap = $('list-wrap');
+    if (!data.folders.length && !data.files.length) wrap.appendChild(el('li', 'status', 'Папка пуста'));
+
+    for (const folder of data.folders) {
+      const row = el('li', 'row folder');
+      const btn = el('button', 'name', folder.name);
+      btn.type = 'button';
+      btn.onclick = () => navigate(folder.id, [...path, { id: folder.id, name: folder.name }]);
+      const del = el('button', 'del', '🗑');
+      del.type = 'button';
+      del.title = 'Удалить папку';
+      del.setAttribute('aria-label', 'Удалить папку ' + folder.name);
+      del.onclick = () => deleteFolder(folder);
+      row.append(el('span'), el('span', '', '📁'), btn, el('span', 'meta', '—'), el('span', 'meta date', '—'), del);
+      wrap.appendChild(row);
+    }
+    for (const file of data.files) {
+      const row = el('li', 'row file');
+      row.dataset.id = file.id;
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.setAttribute('aria-label', 'Выбрать ' + file.name);
+      box.onchange = () => toggleFile(file.id, box.checked);
+      row.onclick = (e) => { if (e.target !== box) toggleFile(file.id, !selected.has(file.id)); };
+      const name = el('span', 'name', file.name);
+      name.title = file.name;
+      const del = el('button', 'del', '🗑');
+      del.type = 'button';
+      del.title = 'Удалить файл';
+      del.setAttribute('aria-label', 'Удалить файл ' + file.name);
+      del.onclick = (e) => { e.stopPropagation(); deleteFiles([file.id], `«${file.name}»`); };
+      row.append(box, el('span', '', '📄'), name,
+        el('span', 'meta', formatSize(file.size)), el('span', 'meta date', formatDate(file.createdAt)), del);
+      wrap.appendChild(row);
+    }
+    $('summary').textContent = 'Папок: ' + data.folders.length + ', файлов: ' + data.files.length;
+    updateSelectionUI();
+  }
+
+  // ---------- выбор файлов ----------
+  function toggleFile(id, on) {
+    if (on) selected.add(id); else selected.delete(id);
+    updateSelectionUI();
+  }
+  function updateSelectionUI() {
+    const n = selected.size;
+    $('btn-download').disabled = $('btn-move').disabled = $('btn-delete').disabled = n === 0;
+    $('btn-download').textContent = n ? `⬇ Скачать (${n})` : '⬇ Скачать';
+    $('btn-move').textContent = n ? `➜ Переместить (${n})…` : '➜ Переместить…';
+    $('btn-delete').textContent = n ? `🗑 Удалить (${n})` : '🗑 Удалить';
+    const all = $('select-all');
+    all.disabled = currentFiles.length === 0;
+    all.checked = n > 0 && n === currentFiles.length;
+    all.indeterminate = n > 0 && n < currentFiles.length;
+    document.querySelectorAll('.row.file').forEach((row) => {
+      const on = selected.has(Number(row.dataset.id));
+      row.classList.toggle('selected', on);
+      row.querySelector('input').checked = on;
+    });
+  }
+  $('select-all').onchange = (e) => {
+    selected.clear();
+    if (e.target.checked) currentFiles.forEach((f) => selected.add(f.id));
+    updateSelectionUI();
+  };
+
+  // ---------- загрузка ----------
+  $('btn-upload').onclick = () => $('file-input').click();
+  $('file-input').onchange = async (e) => {
+    const files = [...e.target.files];
+    e.target.value = ''; // чтобы можно было выбрать тот же файл ещё раз
+    if (!files.length) return;
+
+    const folderId = currentFolderId();
+    $('btn-upload').disabled = true;
+    let ok = 0;
+    const errors = [];
+    for (const [i, file] of files.entries()) {
+      showToast(`Загрузка ${i + 1} из ${files.length}: ${file.name}`);
+      if (file.size > MAX_FILE_SIZE) { errors.push(`${file.name}: больше 2 ГБ`); continue; }
+      const form = new FormData();
+      form.append('folderId', folderId);
+      form.append('file', file);
+      try {
+        const res = await fetch('/api/files', { method: 'POST', body: form });
+        if (res.status === 401) { showAuth(); return; }
+        if (!res.ok) throw new Error(await errorText(res));
+        ok++;
+      } catch (err) {
+        errors.push(`${file.name}: ${err.message}`);
+      }
+    }
+    $('btn-upload').disabled = false;
+    showToast(`Загружено: ${ok} из ${files.length}.` + (errors.length ? ' ' + errors.join('; ') : ''), errors.length > 0);
+    refresh();
+  };
+
+  // ---------- скачивание ----------
+  $('btn-download').onclick = () => {
+    if (selected.size > 1) showToast('Файлы скачиваются по одному. Если браузер спросит, разрешите несколько загрузок.');
+    [...selected].forEach((id, i) => setTimeout(() => {
+      const a = document.createElement('a');
+      a.href = '/api/files/' + id;
+      a.download = '';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }, i * 600));
+  };
+
+  // ---------- новая папка ----------
+  $('btn-newfolder').onclick = async () => {
+    const name = prompt('Название новой папки:');
+    if (name === null || !name.trim()) return;
+    try {
+      const res = await fetch('/api/folders', {
+        method: 'POST', headers: JSON_HEADERS,
+        body: JSON.stringify({ parentId: currentFolderId(), name: name.trim() })
+      });
+      if (res.status === 401) { showAuth(); return; }
+      if (!res.ok) throw new Error(await errorText(res));
+      refresh();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  };
+
+  // ---------- удаление папки ----------
+  async function deleteFolder(folder) {
+    const question = `Удалить папку «${folder.name}» вместе со всем содержимым (вложенные папки и файлы)?\nЭто действие нельзя отменить.`;
+    if (!confirm(question)) return;
+    try {
+      const res = await fetch('/api/folders/' + folder.id, { method: 'DELETE' });
+      if (res.status === 401) { showAuth(); return; }
+      if (!res.ok) throw new Error(await errorText(res));
+      showToast(`Папка «${folder.name}» удалена.`);
+      refresh();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  // ---------- удаление файлов ----------
+  async function deleteFiles(ids, label) {
+    const what = ids.length === 1 ? `файл ${label}` : `файлы (${ids.length})`;
+    if (!confirm(`Удалить ${what}? Это действие нельзя отменить.`)) return;
+    try {
+      const res = await fetch('/api/files/delete', {
+        method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ fileIds: ids })
+      });
+      if (res.status === 401) { showAuth(); return; }
+      if (!res.ok) throw new Error(await errorText(res));
+      showToast(`Удалено файлов: ${(await res.json()).deleted}.`);
+      refresh();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+  $('btn-delete').onclick = () => deleteFiles([...selected], '');
+
+  // ---------- перемещение ----------
+  $('btn-move').onclick = () => {
+    $('move-title').textContent = `Переместить файлов: ${selected.size}. Выберите папку`;
+    $('move-error').textContent = '';
+    $('dlg-move').showModal();
+    loadMoveFolder(null);
+  };
+  $('move-cancel').onclick = () => $('dlg-move').close();
+
+  async function loadMoveFolder(id, nextPath) {
+    const mine = ++moveRequestId;
+    $('move-list').replaceChildren(el('li', 'status', 'Загрузка…'));
+    $('move-confirm').disabled = true;
+    try {
+      const data = await fetchFolder(id);
+      if (mine !== moveRequestId || !data) return;
+      movePath = nextPath ?? [{ id: data.folderId, name: ROOT_NAME }];
+      renderCrumbs($('move-crumbs'), movePath, (i) => loadMoveFolder(movePath[i].id, movePath.slice(0, i + 1)));
+
+      const list = $('move-list');
+      list.replaceChildren();
+      if (!data.folders.length) list.appendChild(el('li', 'status', 'Вложенных папок нет'));
+      for (const folder of data.folders) {
+        const row = el('li', 'row');
+        const btn = el('button', 'name', '📁 ' + folder.name);
+        btn.type = 'button';
+        btn.onclick = () => loadMoveFolder(folder.id, [...movePath, { id: folder.id, name: folder.name }]);
+        row.appendChild(btn);
+        list.appendChild(row);
+      }
+      updateMoveConfirm();
+    } catch (err) {
+      if (mine === moveRequestId) $('move-list').replaceChildren(el('li', 'status err', err.message));
+    }
+  }
+  function updateMoveConfirm() {
+    // нельзя «переместить» в ту же папку, где файлы уже лежат
+    $('move-confirm').disabled = !movePath.length || movePath.at(-1).id === currentFolderId();
+  }
+
+  $('move-confirm').onclick = async () => {
+    $('move-confirm').disabled = true;
+    $('move-error').textContent = '';
+    try {
+      const res = await fetch('/api/files/move', {
+        method: 'POST', headers: JSON_HEADERS,
+        body: JSON.stringify({ fileIds: [...selected], targetFolderId: movePath.at(-1).id })
+      });
+      if (res.status === 401) { showAuth(); return; }
+      if (!res.ok) throw new Error(await errorText(res));
+      const r = await res.json();
+
+      // сообщение собираем до refresh(): он заменит список файлов
+      let msg = `Перемещено файлов: ${r.moved}.`;
+      const names = r.conflicts.map((id) => currentFiles.find((f) => f.id === id)?.name).filter(Boolean);
+      if (names.length) msg += ` Не перемещены (такое имя уже есть в папке): ${names.join(', ')}.`;
+      if (r.skipped) msg += ` Пропущено: ${r.skipped}.`;
+      $('dlg-move').close();
+      showToast(msg, names.length > 0 || r.skipped > 0);
+      refresh();
+    } catch (err) {
+      $('move-error').textContent = err.message;
+      updateMoveConfirm();
+    }
+  };
+
+  // ---------- запуск ----------
+  (async function init() {
+    try {
+      const res = await fetch('/api/auth/me');
+      if (res.ok) enterApp((await res.json()).name); else showAuth();
+    } catch { showAuth(); }
+  })();
+</script>
+</body>
+</html>
