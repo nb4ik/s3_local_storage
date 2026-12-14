@@ -30,9 +30,9 @@ dotnet add package Microsoft.Extensions.Configuration.Binder
 
 ---
 
-## ⚙️ Настройка (`appsettings.json`)
+## ⚙️ Настройка (`settings.json`)
 
-Измените файл `appsettings.json` в корне проекта:
+Создайте файл `settings.json` в корне проекта:
 
 ```json
 {
